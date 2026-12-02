@@ -1,4 +1,6 @@
 """Scorer via Claude Haiku, com saída estruturada por tool use."""
+import json
+
 import anthropic
 
 from .base import Score
@@ -57,7 +59,23 @@ class HaikuScorer:
         )
         block = next(b for b in msg.content if b.type == "tool_use")
         valid = {c["tmdb_id"] for c in batch}
-        return [Score(**s) for s in block.input["scores"] if s["tmdb_id"] in valid]
+        raw = block.input.get("scores", [])
+        if isinstance(raw, str):  # o modelo às vezes devolve o array serializado como texto
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                raw = []
+        out = []
+        for s in raw if isinstance(raw, list) else []:
+            if not isinstance(s, dict):
+                continue
+            try:
+                sc = Score(tmdb_id=int(s["tmdb_id"]), p_like=float(s["p_like"]), reason=str(s.get("reason", "outro")))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if sc.tmdb_id in valid:
+                out.append(sc)
+        return out
 
     def score(self, profile: str, candidates: list[dict]) -> list[Score]:
         out: list[Score] = []
