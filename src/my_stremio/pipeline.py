@@ -66,17 +66,21 @@ def collect_signals(s, tmdb: TMDB) -> dict:
             for r in tmdb.rated(account_id, session_id, path):
                 key = (kind, r["id"])
                 items.setdefault(key, {"title": _title(r)})
-                items[key]["rating"] = r.get("rating")
+                # ❤️/👍 do Stremio manda: a nota do TMDB só sobe, nunca rebaixa a reação.
+                prev = items[key].get("rating")
+                items[key]["rating"] = max(prev, r.get("rating") or 0) if prev else r.get("rating")
                 items[key]["year"] = _year(r)
     return items
 
 
 def build_profile(items: dict) -> tuple[str, list[tuple[str, int]]]:
     """Perfil em texto para o scorer + sementes para gerar candidatos."""
-    loved, hated, watched, abandoned = [], [], [], []
+    loved, hated, watched, abandoned, loved_reactions = [], [], [], [], []
     for key, it in items.items():
         r, p = it.get("rating"), it.get("progress")
         label = f"{it['title']} ({it.get('year', '')})".replace(" ()", "")
+        if it.get("reaction") == "loved":
+            loved_reactions.append((it.get("last_watched") or "", label, key))
         if r is not None and r >= 8:
             loved.append((r, it.get("last_watched") or "", label, key))
         elif r is not None and r <= 5:
@@ -90,7 +94,10 @@ def build_profile(items: dict) -> tuple[str, list[tuple[str, int]]]:
     # é o sinal mais fresco do gosto atual (ex.: uma série amada neste mês).
     loved.sort(key=lambda x: (x[0], x[1]), reverse=True)
     watched.sort(reverse=True)
+    loved_reactions.sort(reverse=True)
     lines = [
+        "AMEI NO STREMIO (reação ❤️, sinal mais forte): "
+        + "; ".join(l for _, l, _ in loved_reactions[:30]),
         "AMA (nota >= 8): " + "; ".join(f"{l} [{r}]" for r, _, l, _ in loved[:40]),
         "ODEIA (nota <= 5): " + "; ".join(f"{l} [{r}]" for r, l in hated[:20]),
         "ASSISTIU RECENTEMENTE (sem nota): " + "; ".join(l for _, l, _ in watched[:20]),
@@ -104,28 +111,25 @@ def build_profile(items: dict) -> tuple[str, list[tuple[str, int]]]:
     # monopoliza os candidatos e o catálogo vira monocultura (só crime, p.ex.).
     seeds = []
     for kind in ("tv", "movie"):
-        seeds += [k for _, _, _, k in loved if k[0] == kind][:15]
-        seeds += [k for _, _, k in watched if k[0] == kind][:5]
-    favorites = [(k, l.split(" (")[0]) for r, _, l, k in loved[:20] if r >= 9]
+        # ❤️ do Stremio entra sempre como semente (é o caminho de feedback dele);
+        # depois os amados por nota e os assistidos recentes, sem repetir.
+        ordered = ([k for _, _, k in loved_reactions if k[0] == kind]
+                   + [k for _, _, _, k in loved if k[0] == kind]
+                   + [k for _, _, k in watched if k[0] == kind])
+        seeds += list(dict.fromkeys(ordered))[:20]
+    favorites = ([(k, l.split(" (")[0]) for _, l, k in loved_reactions]
+                 + [(k, l.split(" (")[0]) for r, _, l, k in loved[:20] if r >= 9])
+    favorites = list(dict.fromkeys(favorites))
     return profile, seeds, favorites
 
 
 def taste_notes() -> str:
-    """Preferências declaradas pelo usuário: env TASTE_NOTES ou preferencias.md na raiz.
+    """Preferências declaradas opcionais via env TASTE_NOTES (fora do repo).
 
-    O arquivo é público (o repo é público); a env permite manter o texto fora do repo.
+    O caminho principal de feedback é a reação ❤️/👍 no Stremio, lida pela API
+    de likes a cada run — nenhum arquivo manual precisa ser mantido.
     """
-    env = os.getenv("TASTE_NOTES", "").strip()
-    if env:
-        return " ".join(env.split())
-    f = Path("preferencias.md")
-    if f.exists():
-        text = " ".join(
-            line.strip() for line in f.read_text().splitlines()
-            if line.strip() and not line.startswith("#")
-        )
-        return text[:1500]
-    return ""
+    return " ".join(os.getenv("TASTE_NOTES", "").split())
 
 
 def gather_candidates(tmdb: TMDB, seeds, seen: set, limit: int) -> list[dict]:
