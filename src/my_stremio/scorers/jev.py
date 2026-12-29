@@ -33,7 +33,10 @@ QUESTIONS = {
         "type": "noul",
         "instructions": (
             "Verdadeiro se, pelo perfil de gosto, esta pessoa provavelmente gostaria do título candidato. "
-            "Títulos parecidos com os que ela AMA contam a favor; parecidos com os que ODEIA ou ABANDONOU contam contra."
+            "Títulos parecidos com os que ela AMA contam a favor; parecidos com os que ODEIA ou ABANDONOU contam contra. "
+            "A linha AMEI NO STREMIO (reação ❤️) é o sinal mais forte do perfil: "
+            "candidato parecido com um título dessa linha conta forte a favor, "
+            "acima de semelhança com o restante do histórico."
         ),
     },
     "motivo": {
@@ -74,6 +77,8 @@ class JevScorer:
                 "ano": c.get("year", ""),
                 "generos": c.get("genres", []),
                 "sinopse": c.get("overview", "")[:600],
+                "nota_publico": c.get("vote_average"),
+                "votos": c.get("vote_count"),
             },
         }
         body = {"model": self.model, "state": state, "questions": QUESTIONS}
