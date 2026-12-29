@@ -20,6 +20,12 @@ TMDB (minhas notas 0,5–10) ─────────┘                     
 
 Roda diariamente via GitHub Actions — sem servidor.
 
+O run diário também grava um export legível das recomendações do dia na branch
+`data` (`recomendacoes.json` + `recomendacoes.md`): só título, ano, ids e score
+de cada catálogo — sem perfil, notas, histórico ou motivos. É o caminho para a
+Muse ler o que foi recomendado sem acesso à `IMPORT_KEY`. Como o repositório é
+público, esses títulos ficam visíveis para qualquer pessoa.
+
 ## Estrutura
 
 ```
