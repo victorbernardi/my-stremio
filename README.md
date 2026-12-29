@@ -20,6 +20,13 @@ TMDB (minhas notas 0,5–10) ─────────┘                     
 
 Roda diariamente via GitHub Actions — sem servidor.
 
+O run diário também publica um export legível das recomendações do dia na raiz
+do Pages (`recomendacoes.json` + `recomendacoes.md`), fora do caminho secreto
+do addon: só título, ano, ids e score de cada catálogo — sem perfil, notas,
+histórico ou motivos. É o caminho para a Muse ler o que foi recomendado sem
+acesso à `IMPORT_KEY`. Como o Pages é público, esses títulos ficam visíveis
+para qualquer pessoa que conheça o endereço.
+
 ## Estrutura
 
 ```

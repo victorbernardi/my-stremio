@@ -147,6 +147,49 @@ def write_addon(out: Path, catalogs: dict[tuple[str, str], list[dict]]) -> None:
         (d / f"{slug}-{suffix}.json").write_text(json.dumps({"metas": metas}, ensure_ascii=False))
 
 
+def write_export(path: Path, catalogs: dict[tuple[str, str], list[dict]]) -> None:
+    """Export legível das recomendações do dia (JSON + Markdown ao lado).
+
+    Só títulos, ano, ids e score — sem perfil, notas, histórico nem motivos.
+    Pensado para a Muse ler o que o Jev recomendou sem precisar da IMPORT_KEY.
+    """
+    names = dict(CATALOGS)
+    data = {
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "catalogs": [
+            {
+                "slug": slug,
+                "name": names.get(slug, slug),
+                "type": stype,
+                "items": [
+                    {
+                        "rank": i,
+                        "title": m["name"],
+                        "year": m.get("releaseInfo") or None,
+                        "imdb_id": m["id"],
+                        "tmdb_id": m["_poster"]["tmdb_id"],
+                        "p_like": round(m["_poster"]["p_like"], 4),
+                    }
+                    for i, m in enumerate(metas, 1)
+                ],
+            }
+            for (stype, slug), metas in sorted(catalogs.items())
+        ],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    lines = [f"# Recomendações my-stremio — {data['generated_at'][:10]}", ""]
+    for cat in data["catalogs"]:
+        label = "Filmes" if cat["type"] == "movie" else "Séries"
+        lines += [f"## {cat['name']} — {label}", ""]
+        lines += [
+            f"{it['rank']}. {it['title']} ({it['year'] or '?'}) — {it['p_like']:.0%}"
+            for it in cat["items"]
+        ] or ["(vazio)"]
+        lines.append("")
+    path.with_suffix(".md").write_text("\n".join(lines))
+
+
 def addon_slug() -> str:
     """Caminho secreto do addon no Pages (sem ele, ninguém acha o catálogo). Nunca é impresso."""
     key = os.getenv("IMPORT_KEY")
@@ -262,6 +305,10 @@ def main() -> None:
             for (st, slug), metas in catalogs.items() for i, m in enumerate(metas, 1)
         ]
         Path(snap).write_text(json.dumps({"date": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "items": rows}))
+
+    # Export legível (JSON + MD) na raiz do site, fora do caminho secreto do
+    # addon: é o que permite ler as recomendações sem a IMPORT_KEY.
+    write_export(Path(os.getenv("EXPORT_PATH") or site / "recomendacoes.json"), catalogs)
 
     # Pôsteres com selo "% p/ você" + notas RT/IMDb/Metacritic (um por título, sem repetir)
     posters.mask_key()
