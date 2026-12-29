@@ -34,9 +34,9 @@ QUESTIONS = {
         "instructions": (
             "Verdadeiro se, pelo perfil de gosto, esta pessoa provavelmente gostaria do título candidato. "
             "Títulos parecidos com os que ela AMA contam a favor; parecidos com os que ODEIA ou ABANDONOU contam contra. "
-            "As PREFERÊNCIAS DECLARADAS, quando existirem, pesam mais que o histórico: "
-            "candidato que viola uma preferência declarada (ex.: desenho/anime) é falso, "
-            "e candidato no tema declarado como amado conta forte a favor."
+            "A linha AMEI NO STREMIO (reação ❤️) é o sinal mais forte do perfil: "
+            "candidato parecido com um título dessa linha conta forte a favor, "
+            "acima de semelhança com o restante do histórico."
         ),
     },
     "motivo": {
