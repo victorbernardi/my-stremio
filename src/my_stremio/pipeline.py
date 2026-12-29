@@ -306,10 +306,9 @@ def main() -> None:
         ]
         Path(snap).write_text(json.dumps({"date": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "items": rows}))
 
-    # Export legível (JSON + MD) para leitura fora do Stremio, sem segredos
-    export = os.getenv("EXPORT_PATH")
-    if export:
-        write_export(Path(export), catalogs)
+    # Export legível (JSON + MD) na raiz do site, fora do caminho secreto do
+    # addon: é o que permite ler as recomendações sem a IMPORT_KEY.
+    write_export(Path(os.getenv("EXPORT_PATH") or site / "recomendacoes.json"), catalogs)
 
     # Pôsteres com selo "% p/ você" + notas RT/IMDb/Metacritic (um por título, sem repetir)
     posters.mask_key()
