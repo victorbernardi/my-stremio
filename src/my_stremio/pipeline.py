@@ -78,7 +78,7 @@ def build_profile(items: dict) -> tuple[str, list[tuple[str, int]]]:
         r, p = it.get("rating"), it.get("progress")
         label = f"{it['title']} ({it.get('year', '')})".replace(" ()", "")
         if r is not None and r >= 8:
-            loved.append((r, label, key))
+            loved.append((r, it.get("last_watched") or "", label, key))
         elif r is not None and r <= 5:
             hated.append((r, label))
         elif it.get("flagged_watched") or it.get("times_watched", 0) > 0 or (p or 0) >= 0.8:
@@ -86,17 +86,46 @@ def build_profile(items: dict) -> tuple[str, list[tuple[str, int]]]:
         elif p is not None and 0 < p < 0.3:
             abandoned.append(label)
 
-    loved.sort(reverse=True)
+    # Nota manda, mas entre notas iguais o amado mais recente vem primeiro:
+    # é o sinal mais fresco do gosto atual (ex.: uma série amada neste mês).
+    loved.sort(key=lambda x: (x[0], x[1]), reverse=True)
     watched.sort(reverse=True)
-    profile = "\n".join([
-        "AMA (nota >= 8): " + "; ".join(f"{l} [{r}]" for r, l, _ in loved[:40]),
+    lines = [
+        "AMA (nota >= 8): " + "; ".join(f"{l} [{r}]" for r, _, l, _ in loved[:40]),
         "ODEIA (nota <= 5): " + "; ".join(f"{l} [{r}]" for r, l in hated[:20]),
         "ASSISTIU RECENTEMENTE (sem nota): " + "; ".join(l for _, l, _ in watched[:20]),
         "ABANDONOU NO INÍCIO: " + "; ".join(abandoned[:15]),
-    ])
-    seeds = [k for _, _, k in loved[:15]] + [k for _, _, k in watched[:10]]
-    favorites = [(k, l.split(" (")[0]) for r, l, k in loved[:15] if r >= 9]
+    ]
+    notes = taste_notes()
+    if notes:
+        lines.append("PREFERÊNCIAS DECLARADAS (pesam mais que o histórico): " + notes)
+    profile = "\n".join(lines)
+    # Sementes balanceadas: sem isso, o tipo/gênero com mais notas altas
+    # monopoliza os candidatos e o catálogo vira monocultura (só crime, p.ex.).
+    seeds = []
+    for kind in ("tv", "movie"):
+        seeds += [k for _, _, _, k in loved if k[0] == kind][:15]
+        seeds += [k for _, _, k in watched if k[0] == kind][:5]
+    favorites = [(k, l.split(" (")[0]) for r, _, l, k in loved[:20] if r >= 9]
     return profile, seeds, favorites
+
+
+def taste_notes() -> str:
+    """Preferências declaradas pelo usuário: env TASTE_NOTES ou preferencias.md na raiz.
+
+    O arquivo é público (o repo é público); a env permite manter o texto fora do repo.
+    """
+    env = os.getenv("TASTE_NOTES", "").strip()
+    if env:
+        return " ".join(env.split())
+    f = Path("preferencias.md")
+    if f.exists():
+        text = " ".join(
+            line.strip() for line in f.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        )
+        return text[:1500]
+    return ""
 
 
 def gather_candidates(tmdb: TMDB, seeds, seen: set, limit: int) -> list[dict]:
@@ -105,13 +134,25 @@ def gather_candidates(tmdb: TMDB, seeds, seen: set, limit: int) -> list[dict]:
         for fn in (tmdb.recommendations, tmdb.similar):
             for c in fn(kind, tid):
                 key = (kind, c["id"])
-                if key in seen or c.get("vote_count", 0) < 50:
+                # 16 = Animação no TMDB: preferência declarada de não recomendar desenho.
+                if key in seen or c.get("vote_count", 0) < 50 or 16 in c.get("genre_ids", []):
                     continue
                 entry = pool.setdefault(key, {**c, "kind": kind, "hits": 0, "sources": set()})
                 entry["hits"] += 1  # quantas sementes apontam pra ele
                 entry["sources"].add((kind, tid))
     ranked = sorted(pool.values(), key=lambda c: (c["hits"], c.get("vote_average", 0)), reverse=True)
-    return ranked[:limit]
+    # Teto por gênero primário: "hits" premia o gênero das sementes dominantes;
+    # sem teto, o Jev só reordena um pool já enviesado. Sobra volta no backfill.
+    cap = max(1, int(limit * 0.35))
+    chosen, rest, per_genre = [], [], {}
+    for c in ranked:
+        g = (c.get("genre_ids") or [0])[0]
+        if per_genre.get(g, 0) < cap and len(chosen) < limit:
+            chosen.append(c)
+            per_genre[g] = per_genre.get(g, 0) + 1
+        else:
+            rest.append(c)
+    return (chosen + rest)[:limit]
 
 
 CATALOGS = [
@@ -227,6 +268,8 @@ def main() -> None:
             "year": _year(c),
             "genres": [genres[c["kind"]].get(g, "") for g in c.get("genre_ids", [])],
             "overview": c.get("overview", ""),
+            "vote_average": c.get("vote_average"),
+            "vote_count": c.get("vote_count"),
         }
         for c in candidates
     ]
@@ -243,9 +286,21 @@ def main() -> None:
             imdb_cache[c["id"]] = tmdb.external_ids(c["kind"], c["id"]).get("imdb_id")
         return imdb_cache[c["id"]]
 
-    def pick(pool, stype, n, note=lambda c: "") -> list[dict]:
+    def pick(pool, stype, n, note=lambda c: "", genre_cap: float | None = None) -> list[dict]:
+        ordered = sorted(pool, key=p, reverse=True)
+        if genre_cap:
+            cap = max(1, int(n * genre_cap))
+            first, rest, per_genre = [], [], {}
+            for c in ordered:
+                g = (c.get("genre_ids") or [0])[0]
+                if per_genre.get(g, 0) < cap:
+                    first.append(c)
+                    per_genre[g] = per_genre.get(g, 0) + 1
+                else:
+                    rest.append(c)
+            ordered = first + rest
         metas = []
-        for c in sorted(pool, key=p, reverse=True):
+        for c in ordered:
             if stype_of(c) != stype or len(metas) >= n:
                 continue
             imdb = imdb_of(c)
@@ -270,7 +325,7 @@ def main() -> None:
     for stype in ("movie", "series"):
         kind = "movie" if stype == "movie" else "tv"
         # 1) Para Você — o ranking geral
-        catalogs[(stype, "para-voce")] = pick(pool, stype, s.catalog_size)
+        catalogs[(stype, "para-voce")] = pick(pool, stype, s.catalog_size, genre_cap=0.4)
 
         # 2) Porque você amou X — um favorito diferente por dia
         favs = [(k, t) for k, t in favorites if k[0] == kind]
